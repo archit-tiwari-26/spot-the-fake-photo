@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Spot the Fake Photo — Live Moiré Detection</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg-primary: #0a0a0f;
+    --bg-secondary: #12121a;
+    --bg-glass: rgba(255, 255, 255, 0.04);
+    --bg-glass-hover: rgba(255, 255, 255, 0.07);
+    --border-glass: rgba(255, 255, 255, 0.08);
+    --border-glass-bright: rgba(255, 255, 255, 0.15);
+    --text-primary: #f0f0f5;
+    --text-secondary: rgba(240, 240, 245, 0.55);
+    --text-tertiary: rgba(240, 240, 245, 0.35);
+    --accent-purple: #a855f7;
+    --accent-cyan: #06b6d4;
+    --accent-blue: #3b82f6;
+    --accent-pink: #ec4899;
+    --gradient-main: linear-gradient(135deg, #a855f7, #06b6d4);
+    --gradient-warm: linear-gradient(135deg, #ec4899, #a855f7);
+    --gradient-cool: linear-gradient(135deg, #3b82f6, #06b6d4);
+    --radius-lg: 20px;
+    --radius-md: 14px;
+    --radius-sm: 8px;
+    --shadow-glow: 0 0 60px rgba(168, 85, 247, 0.08), 0 0 120px rgba(6, 182, 212, 0.04);
+  }
+
+  html { font-size: 16px; }
+
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    min-height: 100vh;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Animated background orbs */
+  .bg-orbs {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .bg-orbs .orb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(100px);
+    opacity: 0.3;
+    animation: orbFloat 20s ease-in-out infinite;
+  }
+  .bg-orbs .orb:nth-child(1) {
+    width: 500px; height: 500px;
+    background: var(--accent-purple);
+    top: -10%; left: -5%;
+    animation-delay: 0s;
+    animation-duration: 25s;
+  }
+  .bg-orbs .orb:nth-child(2) {
+    width: 400px; height: 400px;
+    background: var(--accent-cyan);
+    bottom: -10%; right: -5%;
+    animation-delay: -8s;
+    animation-duration: 22s;
+  }
+  .bg-orbs .orb:nth-child(3) {
+    width: 300px; height: 300px;
+    background: var(--accent-pink);
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    animation-delay: -15s;
+    animation-duration: 28s;
+  }
+  @keyframes orbFloat {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    25% { transform: translate(40px, -30px) scale(1.05); }
+    50% { transform: translate(-20px, 40px) scale(0.95); }
+    75% { transform: translate(30px, 20px) scale(1.02); }
+  }
+
+  /* Grid noise overlay */
+  .noise-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0.015;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size: 256px 256px;
+  }
+
+  .container {
+    position: relative;
+    z-index: 2;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 2rem 1.5rem 3rem;
+  }
+
+  /* ─── HEADER ─── */
+  header {
+    text-align: center;
+    padding: 3rem 0 2.5rem;
+    animation: fadeInDown 0.8s ease-out;
+  }
+  @keyframes fadeInDown {
+    from { opacity: 0; transform: translateY(-24px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 16px;
+    border-radius: 100px;
+    background: var(--bg-glass);
+    border: 1px solid var(--border-glass);
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    margin-bottom: 1.25rem;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  .badge .dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--accent-cyan);
+    animation: pulse 2s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(6, 182, 212, 0.4); }
+    50% { opacity: 0.7; box-shadow: 0 0 0 6px rgba(6, 182, 212, 0); }
+  }
+
+  h1 {
+    font-size: clamp(2rem, 5vw, 3.25rem);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    margin-bottom: 0.75rem;
+    background: var(--gradient-main);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  .tagline {
+    font-size: clamp(0.95rem, 2vw, 1.15rem);
+    color: var(--text-secondary);
+    font-weight: 400;
+    max-width: 580px;
+    margin: 0 auto;
+    line-height: 1.6;
+  }
+
+  /* ─── MAIN GRID ─── */
+  .main-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.25rem;
+    margin-bottom: 1.25rem;
+    animation: fadeInUp 0.8s ease-out 0.15s both;
+  }
+  @keyframes fadeInUp {
+    from { opacity: 0; transform: translateY(24px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .card {
+    background: var(--bg-glass);
+    border: 1px solid var(--border-glass);
+    border-radius: var(--radius-lg);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    overflow: hidden;
+    transition: border-color 0.3s ease, box-shadow 0.3s ease;
+    position: relative;
+  }
+  .card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-lg);
+    padding: 1px;
+    background: linear-gradient(135deg, rgba(168,85,247,0.15), transparent 50%, rgba(6,182,212,0.1));
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+  .card:hover {
+    border-color: var(--border-glass-bright);
+    box-shadow: var(--shadow-glow);
+  }
+
+  .card-header {
+    padding: 1.25rem 1.5rem 0.75rem;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .card-header .icon {
+    width: 36px; height: 36px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.1rem;
+    flex-shrink: 0;
+  }
+  .card-header .icon.purple { background: rgba(168, 85, 247, 0.15); }
+  .card-header .icon.cyan { background: rgba(6, 182, 212, 0.15); }
+  .card-header h2 {
+    font-size: 0.85rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+  .card-header .label-live {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: #22c55e;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .card-header .label-live .livedot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: #22c55e;
+    animation: pulse 1.5s ease-in-out infinite;
+  }
+
+  .card-body {
+    padding: 0.75rem 1.5rem 1.5rem;
+    position: relative;
+  }
+
+  .video-wrap, .canvas-wrap {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-glass);
+  }
+
+  video, #fftCanvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  #fftCanvas { image-rendering: pixelated; }
+
+  /* Placeholder / error state */
+  .placeholder {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    padding: 2rem;
+    text-align: center;
+    background: var(--bg-secondary);
+    z-index: 5;
+    transition: opacity 0.4s ease;
+  }
+  .placeholder.hidden { opacity: 0; pointer-events: none; }
+  .placeholder .ph-icon {
+    width: 64px; height: 64px;
+    border-radius: 50%;
+    background: var(--bg-glass);
+    border: 1px solid var(--border-glass);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.6rem;
+  }
+  .placeholder p { color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; }
+  .placeholder .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 24px;
+    border-radius: 100px;
+    border: none;
+    font-family: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    background: var(--gradient-main);
+    color: #fff;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    box-shadow: 0 4px 20px rgba(168, 85, 247, 0.25);
+  }
+  .placeholder .btn:hover { transform: translateY(-1px); box-shadow: 0 6px 30px rgba(168, 85, 247, 0.35); }
+  .placeholder .btn:active { transform: translateY(0); }
+  .placeholder.error .ph-icon { border-color: rgba(239,68,68,0.3); }
+  .placeholder.error p { color: rgba(239,68,68,0.8); }
+
+  /* ─── SCORE SECTION ─── */
+  .score-section {
+    animation: fadeInUp 0.8s ease-out 0.3s both;
+  }
+  .score-card {
+    background: var(--bg-glass);
+    border: 1px solid var(--border-glass);
+    border-radius: var(--radius-lg);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    padding: 1.75rem 2rem;
+    position: relative;
+    overflow: hidden;
+  }
+  .score-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-lg);
+    padding: 1px;
+    background: linear-gradient(135deg, rgba(168,85,247,0.12), transparent 40%, rgba(6,182,212,0.08));
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  .score-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 1rem;
+  }
+  .score-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-secondary);
+  }
+  .score-value {
+    font-size: 2.5rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    transition: color 0.4s ease;
+  }
+  .score-value.safe { color: #22c55e; }
+  .score-value.warning { color: #f59e0b; }
+  .score-value.danger { color: #ef4444; }
+  .score-verdict {
+    font-size: 0.85rem;
+    font-weight: 500;
+    padding: 4px 14px;
+    border-radius: 100px;
+    transition: background 0.4s ease, color 0.4s ease;
+  }
+  .score-verdict.safe { background: rgba(34,197,94,0.1); color: #22c55e; }
+  .score-verdict.warning { background: rgba(245,158,11,0.1); color: #f59e0b; }
+  .score-verdict.danger { background: rgba(239,68,68,0.1); color: #ef4444; }
+
+  .score-bar-track {
+    width: 100%;
+    height: 6px;
+    background: rgba(255,255,255,0.06);
+    border-radius: 100px;
+    overflow: hidden;
+    margin-bottom: 0.75rem;
+  }
+  .score-bar-fill {
+    height: 100%;
+    border-radius: 100px;
+    transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1), background 0.4s ease;
+    background: var(--gradient-main);
+    width: 0%;
+  }
+  .score-bar-fill.safe { background: linear-gradient(90deg, #22c55e, #4ade80); }
+  .score-bar-fill.warning { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+  .score-bar-fill.danger { background: linear-gradient(90deg, #ef4444, #f87171); }
+
+  .score-meta {
+    display: flex;
+    gap: 2rem;
+    flex-wrap: wrap;
+  }
+  .score-meta-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .score-meta-item .sml { font-size: 0.7rem; color: var(--text-tertiary); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 500; }
+  .score-meta-item .smv { font-size: 0.9rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* ─── FOOTER ─── */
+  footer {
+    text-align: center;
+    padding: 2.5rem 1rem 1rem;
+    animation: fadeInUp 0.8s ease-out 0.45s both;
+  }
+  .footer-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 20px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-glass);
+    border: 1px solid var(--border-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+  .footer-note .fn-icon { font-size: 1rem; flex-shrink: 0; }
+
+  /* ─── RESPONSIVE ─── */
+  @media (max-width: 768px) {
+    .main-grid { grid-template-columns: 1fr; }
+    .container { padding: 1rem 1rem 2rem; }
+    header { padding: 2rem 0 1.5rem; }
+    .score-card { padding: 1.25rem 1.25rem; }
+    .score-value { font-size: 2rem; }
+    .score-meta { gap: 1.25rem; }
+  }
+</style>
+</head>
+<body>
+
+<div class="bg-orbs">
+  <div class="orb"></div>
+  <div class="orb"></div>
+  <div class="orb"></div>
+</div>
+<div class="noise-overlay"></div>
+
+<div class="container">
+
+  <!-- HEADER -->
+  <header>
+    <div class="badge"><span class="dot"></span> Classical Computer Vision</div>
+    <h1>Spot the Fake Photo</h1>
+    <p class="tagline">Real-time moiré pattern detection via FFT analysis. Point your webcam at a screen to see interference fringes light up.</p>
+  </header>
+
+  <!-- MAIN GRID -->
+  <div class="main-grid">
+
+    <!-- Webcam Feed -->
+    <div class="card">
+      <div class="card-header">
+        <div class="icon purple">📷</div>
+        <h2>Webcam Feed</h2>
+        <div class="label-live" id="liveBadge" style="display:none"><span class="livedot"></span> Live</div>
+      </div>
+      <div class="card-body">
+        <div class="video-wrap">
+          <video id="webcam" autoplay playsinline muted></video>
+          <div class="placeholder" id="camPlaceholder">
+            <div class="ph-icon">📷</div>
+            <p>Enable your webcam to start<br>real-time moiré detection</p>
+            <button class="btn" id="startBtn">▶ Start Camera</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- FFT Spectrum -->
+    <div class="card">
+      <div class="card-header">
+        <div class="icon cyan">📊</div>
+        <h2>FFT Magnitude Spectrum</h2>
+      </div>
+      <div class="card-body">
+        <div class="canvas-wrap">
+          <canvas id="fftCanvas"></canvas>
+          <div class="placeholder" id="fftPlaceholder">
+            <div class="ph-icon">📊</div>
+            <p>Frequency spectrum will appear here once the camera is active</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCORE -->
+  <div class="score-section">
+    <div class="score-card">
+      <div class="score-top">
+        <div>
+          <div class="score-label">Moiré Detection Score</div>
+          <div class="score-value safe" id="scoreValue">0.00</div>
+        </div>
+        <span class="score-verdict safe" id="scoreVerdict">Likely Real</span>
+      </div>
+      <div class="score-bar-track">
+        <div class="score-bar-fill safe" id="scoreBar"></div>
+      </div>
+      <div class="score-meta">
+        <div class="score-meta-item">
+          <span class="sml">Mid-Freq Energy</span>
+          <span class="smv" id="metaMidFreq">—</span>
+        </div>
+        <div class="score-meta-item">
+          <span class="sml">High-Freq Energy</span>
+          <span class="smv" id="metaHighFreq">—</span>
+        </div>
+        <div class="score-meta-item">
+          <span class="sml">Peak Frequency</span>
+          <span class="smv" id="metaPeakFreq">—</span>
+        </div>
+        <div class="score-meta-item">
+          <span class="sml">Frame Rate</span>
+          <span class="smv" id="metaFps">—</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FOOTER -->
+  <footer>
+    <div class="footer-note">
+      <span class="fn-icon">ℹ️</span>
+      <span>This is a <strong>JavaScript-only</strong> demo for visualization purposes. The official scoring pipeline uses <strong>Python + scikit-learn</strong> with a richer feature set (see <code>src/predict.py</code>).</span>
+    </div>
+  </footer>
+
+</div>
+
+<script>
+// ─────────────────────────────────────────────
+// Radix-2 Cooley-Tukey FFT (in-place, iterative)
+// ─────────────────────────────────────────────
+function fft(re, im) {
+  const n = re.length;
+  // Bit-reversal permutation
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    while (j & bit) { j ^= bit; bit >>= 1; }
+    j ^= bit;
+    if (i < j) {
+      [re[i], re[j]] = [re[j], re[i]];
+      [im[i], im[j]] = [im[j], im[i]];
+    }
+  }
+  // Butterfly stages
+  for (let len = 2; len <= n; len *= 2) {
+    const half = len / 2;
+    const ang = -2 * Math.PI / len;
+    const wRe = Math.cos(ang), wIm = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let curRe = 1, curIm = 0;
+      for (let j = 0; j < half; j++) {
+        const a = i + j, b = i + j + half;
+        const tRe = curRe * re[b] - curIm * im[b];
+        const tIm = curRe * im[b] + curIm * re[b];
+        re[b] = re[a] - tRe;
+        im[b] = im[a] - tIm;
+        re[a] += tRe;
+        im[a] += tIm;
+        const newCurRe = curRe * wRe - curIm * wIm;
+        curIm = curRe * wIm + curIm * wRe;
+        curRe = newCurRe;
+      }
+    }
+  }
+}
+
+// ─────────────────────────────────────────────
+// DOM references
+// ─────────────────────────────────────────────
+const video = document.getElementById('webcam');
+const fftCanvas = document.getElementById('fftCanvas');
+const fftCtx = fftCanvas.getContext('2d');
+const startBtn = document.getElementById('startBtn');
+const camPlaceholder = document.getElementById('camPlaceholder');
+const fftPlaceholder = document.getElementById('fftPlaceholder');
+const liveBadge = document.getElementById('liveBadge');
+const scoreValue = document.getElementById('scoreValue');
+const scoreVerdict = document.getElementById('scoreVerdict');
+const scoreBar = document.getElementById('scoreBar');
+const metaMidFreq = document.getElementById('metaMidFreq');
+const metaHighFreq = document.getElementById('metaHighFreq');
+const metaPeakFreq = document.getElementById('metaPeakFreq');
+const metaFps = document.getElementById('metaFps');
+
+const N = 128; // FFT size
+let animId = null;
+let lastTime = performance.now();
+let frameCount = 0;
+let fps = 0;
+let smoothScore = 0;
+
+// Offscreen canvas for grabbing frames
+const offCanvas = document.createElement('canvas');
+offCanvas.width = N;
+offCanvas.height = N;
+const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+// ─────────────────────────────────────────────
+// Start camera
+// ─────────────────────────────────────────────
+startBtn.addEventListener('click', startCamera);
+
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    });
+    video.srcObject = stream;
+    await video.play();
+    camPlaceholder.classList.add('hidden');
+    fftPlaceholder.classList.add('hidden');
+    liveBadge.style.display = 'flex';
+    fftCanvas.width = N;
+    fftCanvas.height = N;
+    requestAnimationFrame(processFrame);
+  } catch (err) {
+    camPlaceholder.classList.add('error');
+    camPlaceholder.innerHTML = `
+      <div class="ph-icon">🚫</div>
+      <p><strong>Camera access denied.</strong><br>Please allow camera permission and reload the page.</p>
+    `;
+  }
+}
+
+// ─────────────────────────────────────────────
+// Frame processing loop
+// ─────────────────────────────────────────────
+function processFrame(timestamp) {
+  // FPS calculation
+  frameCount++;
+  if (timestamp - lastTime >= 1000) {
+    fps = frameCount;
+    frameCount = 0;
+    lastTime = timestamp;
+  }
+
+  // Draw video to offscreen canvas (downsampled to NxN)
+  offCtx.drawImage(video, 0, 0, N, N);
+  const imageData = offCtx.getImageData(0, 0, N, N);
+  const pixels = imageData.data;
+
+  // Convert to grayscale
+  const gray = new Float64Array(N * N);
+  for (let i = 0; i < N * N; i++) {
+    const idx = i * 4;
+    gray[i] = 0.299 * pixels[idx] + 0.587 * pixels[idx + 1] + 0.114 * pixels[idx + 2];
+  }
+
+  // 2D FFT via row-then-column 1D FFTs
+  const re = new Float64Array(N * N);
+  const im = new Float64Array(N * N);
+  re.set(gray);
+
+  // Row-wise FFT
+  for (let r = 0; r < N; r++) {
+    const rowRe = re.subarray(r * N, r * N + N);
+    const rowIm = im.subarray(r * N, r * N + N);
+    fft(rowRe, rowIm);
+  }
+
+  // Column-wise FFT (extract columns, FFT, put back)
+  const colRe = new Float64Array(N);
+  const colIm = new Float64Array(N);
+  for (let c = 0; c < N; c++) {
+    for (let r = 0; r < N; r++) {
+      colRe[r] = re[r * N + c];
+      colIm[r] = im[r * N + c];
+    }
+    fft(colRe, colIm);
+    for (let r = 0; r < N; r++) {
+      re[r * N + c] = colRe[r];
+      im[r * N + c] = colIm[r];
+    }
+  }
+
+  // Compute log-magnitude spectrum with DC-centering (fftshift)
+  const mag = new Float64Array(N * N);
+  let maxMag = 0;
+  const halfN = N / 2;
+  let totalEnergy = 0;
+  let midEnergy = 0;
+  let highEnergy = 0;
+  let peakFreqVal = 0;
+  let peakFreqDist = 0;
+
+  for (let r = 0; r < N; r++) {
+    for (let c = 0; c < N; c++) {
+      // fftshift indices
+      const sr = (r + halfN) % N;
+      const sc = (c + halfN) % N;
+      const idx = sr * N + sc;
+      const m = Math.sqrt(re[r * N + c] ** 2 + im[r * N + c] ** 2);
+      const logM = Math.log1p(m);
+      mag[idx] = logM;
+      if (logM > maxMag) maxMag = logM;
+
+      // Frequency distance from center (normalized 0..1)
+      const dr = (sr - halfN) / halfN;
+      const dc = (sc - halfN) / halfN;
+      const dist = Math.sqrt(dr * dr + dc * dc);
+
+      totalEnergy += logM;
+      if (dist > 0.15 && dist < 0.5) midEnergy += logM;
+      if (dist >= 0.5) highEnergy += logM;
+      if (logM > peakFreqVal && dist > 0.05) {
+        peakFreqVal = logM;
+        peakFreqDist = dist;
+      }
+    }
+  }
+
+  // Render spectrum as heatmap
+  const specImg = fftCtx.createImageData(N, N);
+  for (let i = 0; i < N * N; i++) {
+    const t = maxMag > 0 ? mag[i] / maxMag : 0;
+    const [r, g, b] = spectrumColor(t);
+    specImg.data[i * 4] = r;
+    specImg.data[i * 4 + 1] = g;
+    specImg.data[i * 4 + 2] = b;
+    specImg.data[i * 4 + 3] = 255;
+  }
+  fftCtx.putImageData(specImg, 0, 0);
+
+  // Compute moiré score
+  const midRatio = totalEnergy > 0 ? midEnergy / totalEnergy : 0;
+  const highRatio = totalEnergy > 0 ? highEnergy / totalEnergy : 0;
+  // Moiré tends to show up as mid-frequency peaks
+  let rawScore = midRatio * 3.5 + highRatio * 1.5;
+  rawScore = Math.max(0, Math.min(1, rawScore));
+  // Smooth
+  smoothScore += (rawScore - smoothScore) * 0.15;
+
+  updateScoreUI(smoothScore, midRatio, highRatio, peakFreqDist);
+
+  animId = requestAnimationFrame(processFrame);
+}
+
+// ─────────────────────────────────────────────
+// Heatmap color mapping (black → purple → cyan → white)
+// ─────────────────────────────────────────────
+function spectrumColor(t) {
+  if (t < 0.25) {
+    const s = t / 0.25;
+    return [Math.round(s * 80), 0, Math.round(s * 120)];
+  } else if (t < 0.5) {
+    const s = (t - 0.25) / 0.25;
+    return [Math.round(80 + s * 88), Math.round(s * 85), Math.round(120 + s * 127)];
+  } else if (t < 0.75) {
+    const s = (t - 0.5) / 0.25;
+    return [Math.round(168 - s * 162), Math.round(85 + s * 97), Math.round(247 - s * 35)];
+  } else {
+    const s = (t - 0.75) / 0.25;
+    return [Math.round(6 + s * 249), Math.round(182 + s * 73), Math.round(212 + s * 43)];
+  }
+}
+
+// ─────────────────────────────────────────────
+// Update score UI
+// ─────────────────────────────────────────────
+function updateScoreUI(score, midR, highR, peakDist) {
+  const pct = (score * 100).toFixed(0);
+  scoreValue.textContent = score.toFixed(2);
+  scoreBar.style.width = pct + '%';
+
+  let cls;
+  if (score < 0.35) cls = 'safe';
+  else if (score < 0.6) cls = 'warning';
+  else cls = 'danger';
+
+  scoreValue.className = 'score-value ' + cls;
+  scoreVerdict.className = 'score-verdict ' + cls;
+  scoreBar.className = 'score-bar-fill ' + cls;
+
+  if (cls === 'safe') scoreVerdict.textContent = 'Likely Real';
+  else if (cls === 'warning') scoreVerdict.textContent = 'Uncertain';
+  else scoreVerdict.textContent = 'Likely Recapture';
+
+  metaMidFreq.textContent = (midR * 100).toFixed(1) + '%';
+  metaHighFreq.textContent = (highR * 100).toFixed(1) + '%';
+  metaPeakFreq.textContent = (peakDist * N / 2).toFixed(0) + ' bins';
+  metaFps.textContent = fps + ' fps';
+}
+</script>
+
+</body>
+</html>
